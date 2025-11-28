@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<title>سجل الدخل والسحب اليومي</title>
+
+<style>
+body { font-family: Arial; background:#f5f5f5; padding:20px; }
+.box { background:white; padding:20px; border-radius:12px; max-width:700px; margin:auto; box-shadow:0 0 10px #ccc; }
+
+input, button, textarea { width:100%; padding:10px; margin-top:10px; border-radius:8px; border:1px solid #ccc; font-size:16px; }
+button { cursor:pointer; border:none; }
+button:hover { opacity:0.9; }
+
+table { width:100%; margin-top:20px; border-collapse:collapse; }
+th, td { padding:8px; text-align:center; border-bottom:1px solid #ccc; }
+.delete { color:red; cursor:pointer; }
+.edit { color:green; cursor:pointer; }
+tfoot td { font-weight:bold; }
+#summary { margin-top:15px; font-weight:bold; text-align:center; }
+
+/* مودال تسجيل الدخول */
+#loginModal {
+  position: fixed;
+  top:0; left:0; width:100%; height:100%;
+  background: rgba(0,0,0,0.6);
+  display:flex; justify-content:center; align-items:center;
+  z-index: 9999;
+}
+#loginBox {
+  background:#fff;
+  padding:40px 30px;
+  border-radius:15px;
+  max-width:350px;
+  width:90%;
+  box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+  text-align:center;
+}
+#loginBox h2 { margin-bottom:25px; color:#007bff; }
+#loginBox input { width:100%; padding:12px; margin:10px 0; border-radius:10px; border:1px solid #ccc; font-size:16px; }
+#loginBox button { width:100%; padding:12px; margin-top:15px; border-radius:10px; background:#007bff; color:white; font-size:16px; cursor:pointer; }
+#loginBox .msg { color:red; margin-top:10px; font-size:14px; }
+
+@media (max-width: 600px) {
+  .box { padding: 15px; width: 95%; }
+  input, button, textarea { font-size: 14px; padding:8px; }
+  table th, table td { font-size: 12px; padding:6px; }
+}
+</style>
+</head>
+<body>
+
+<!-- تسجيل دخول -->
+<div id="loginModal">
+  <div id="loginBox">
+    <h2>تسجيل الدخول</h2>
+    <input type="password" id="passwordInput" placeholder="كلمة المرور">
+    <button id="loginBtn">دخول</button>
+    <div class="msg" id="loginMsg"></div>
+  </div>
+</div>
+
+<div class="box">
+  <h2 style="text-align:center;">سجل الدخل والسحب اليومي</h2>
+
+  <input type="number" id="income" placeholder="الدخل">
+  <input type="number" id="withdraw" placeholder="السحب">
+  <input type="date" id="date">
+  <textarea id="note" placeholder="ملاحظة (اختياري)" rows="2"></textarea>
+
+  <button id="addBtn" style="background:#0099ff;color:white;">إضافة سجل</button>
+  <button id="clearBtn" style="background:#dc3545;color:white;">حذف جميع السجلات</button>
+  <button id="pdfBtn" style="background:#28a745;color:white;">تحميل PDF</button>
+
+  <table id="recordsTable">
+    <thead>
+      <tr>
+        <th>التاريخ</th>
+        <th>الدخل</th>
+        <th>السحب</th>
+        <th>الصافي</th>
+        <th>ملاحظة</th>
+        <th>تعديل</th>
+        <th>حذف</th>
+      </tr>
+    </thead>
+    <tbody id="records"></tbody>
+    <tfoot>
+      <tr>
+        <td>الإجمالي</td>
+        <td id="sumIncome">0</td>
+        <td id="sumWithdraw">0</td>
+        <td id="sumNet">0</td>
+        <td colspan="3"></td>
+      </tr>
+    </tfoot>
+  </table>
+
+  <div id="summary">عدد الأيام: 0 | مجموع الشهر: 0 | معدل الدخل: 0</div>
+</div>
+
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js"></script>
+
+<script>
+// كلمة المرور
+const correctPassword = "2024";
+document.querySelector(".box").style.display = "none";
+
+document.getElementById("loginBtn").addEventListener("click", () => {
+  const pass = document.getElementById("passwordInput").value;
+  if(pass === correctPassword){
+    document.getElementById("loginModal").style.display = "none";
+    document.querySelector(".box").style.display = "block";
+    loadRecords();
+  } else {
+    document.getElementById("loginMsg").textContent = "كلمة المرور غير صحيحة!";
+  }
+});
+
+// Firebase
+const firebaseConfig = {
+  apiKey: "AIzaSyB0RHe17fSGiAtBpA_B15D78wmrv8_D9aM",
+  authDomain: "hesap-44697.firebaseapp.com",
+  projectId: "hesap-44697",
+  storageBucket: "hesap-44697.appspot.com",
+  messagingSenderId: "567804799864",
+  appId: "1:567804799864:web:1422f8d9c112fd80cfb68d"
+};
+firebase.initializeApp(firebaseConfig);
+const db = firebase.firestore();
+const recordsTbody = document.getElementById("records");
+
+// تحميل السجلات + ترتيب من الأحدث للأقدم
+async function loadRecords() {
+  recordsTbody.innerHTML = "";
+  try {
+    const snapshot = await db.collection("records").get();
+    let all = [];
+    snapshot.forEach(doc => all.push({ id: doc.id, ...doc.data() }));
+    all.sort((a,b)=> new Date(b.date)-new Date(a.date));
+    all.forEach(r => addRowToTable(r.id,r.date,r.income,r.withdraw,r.note||""));
+    updateSums();
+  } catch(e){ console.error(e); }
+}
+
+// إضافة صف
+function addRowToTable(id,date,income,withdraw,note){
+  const net = income/2 - withdraw;
+  const tr = document.createElement("tr");
+  tr.dataset.id = id;
+  tr.innerHTML = `
+    <td>${date}</td>
+    <td>${income}</td>
+    <td>${withdraw}</td>
+    <td>${net}</td>
+    <td>${note}</td>
+    <td class="edit">✎ تعديل</td>
+    <td class="delete">✖ حذف</td>
+  `;
+  tr.querySelector(".delete").addEventListener("click", async ()=>{
+    await db.collection("records").doc(id).delete();
+    tr.remove();
+    updateSums();
+  });
+  tr.querySelector(".edit").addEventListener("click", async ()=>{
+    const newDate = prompt("التاريخ:",date)||date;
+    const newIncome = prompt("الدخل:",income);
+    const newWithdraw = prompt("السحب:",withdraw);
+    const newNote = prompt("الملاحظة:",note)||note;
+    await db.collection("records").doc(id).update({
+      date:newDate,
+      income:newIncome?Number(newIncome):income,
+      withdraw:newWithdraw?Number(newWithdraw):withdraw,
+      note:newNote
+    });
+    loadRecords();
+  });
+  recordsTbody.appendChild(tr);
+}
+
+// تحديث المجاميع
+function updateSums(){
+  let sumIncome=0,sumWithdraw=0,uniqueDates=new Set(),monthTotal=0;
+  const currentMonth = new Date().toISOString().slice(0,7);
+  document.querySelectorAll("#records tr").forEach(tr=>{
+    const tds=tr.querySelectorAll("td");
+    const date=tds[0].textContent;
+    const income=Number(tds[1].textContent);
+    const withdraw=Number(tds[2].textContent);
+    sumIncome+=income;
+    sumWithdraw+=withdraw;
+    uniqueDates.add(date);
+    if(date.startsWith(currentMonth)) monthTotal+=income/2-withdraw;
+  });
+  const netTotal=sumIncome/2-sumWithdraw;
+  const daysCount=uniqueDates.size;
+  const avgIncome=daysCount>0?((sumIncome/2)/daysCount).toFixed(2):0;
+  document.getElementById("sumIncome").textContent=sumIncome;
+  document.getElementById("sumWithdraw").textContent=sumWithdraw;
+  document.getElementById("sumNet").textContent=netTotal;
+  document.getElementById("summary").textContent=
+    `عدد الأيام: ${daysCount} | مجموع الشهر: ${monthTotal} | معدل الدخل: ${avgIncome}`;
+}
+
+// إضافة سجل
+document.getElementById("addBtn").addEventListener("click", async ()=>{
+  const income=Number(document.getElementById("income").value)||0;
+  const withdraw=Number(document.getElementById("withdraw").value)||0;
+  const date=document.getElementById("date").value||new Date().toISOString().slice(0,10);
+  const note=document.getElementById("note").value;
+  await db.collection("records").add({income,withdraw,date,note});
+  loadRecords();
+  document.getElementById("income").value="";
+  document.getElementById("withdraw").value="";
+  document.getElementById("date").value="";
+  document.getElementById("note").value="";
+});
+
+// حذف جميع السجلات
+document.getElementById("clearBtn").addEventListener("click", async ()=>{
+  if(!confirm("هل تريد حذف جميع السجلات؟")) return;
+  const snapshot=await db.collection("records").get();
+  for(const docSnap of snapshot.docs){
+    await db.collection("records").doc(docSnap.id).delete();
+  }
+  recordsTbody.innerHTML="";
+  updateSums();
+});
+
+// PDF
+document.getElementById("pdfBtn").addEventListener("click", ()=>{
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({orientation:"landscape"});
+  doc.setFontSize(14);
+  doc.text("سجل الدخل والسحب",14,20);
+  const headers=[["التاريخ","الدخل","السحب","الصافي","ملاحظة"]];
+  const data=[];
+  document.querySelectorAll("#records tr").forEach(tr=>{
+    const tds=tr.querySelectorAll("td");
+    data.push([tds[0].textContent,tds[1].textContent,tds[2].textContent,tds[3].textContent,tds[4].textContent]);
+  });
+  doc.autoTable({
+    head:headers,
+    body:data,
+    startY:30,
+    styles:{halign:'center',fontSize:10},
+    headStyles:{fillColor:[0,123,255]}
+  });
+  doc.save("السجلات.pdf");
+});
+</script>
+</body>
+</html>
